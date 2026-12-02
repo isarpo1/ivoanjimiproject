@@ -74,7 +74,7 @@ class _LoginScreenState extends State<LoginScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const Text(
-                'Ivoanjimi',
+                'Jivami',
                 style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold),
               ),
 

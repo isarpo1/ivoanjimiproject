@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/api/favorites_api.dart';
+import '../../core/api/reviews_api.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/messaging_api.dart';
 import '../../core/api/property_api.dart';
@@ -28,10 +30,23 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
   String? error;
   bool startingConversation = false;
 
+  bool isSaved = false;
+  bool favoriteLoading = false;
+
+  List<Map<String, dynamic>> reviews = [];
+
+  bool loadingReviews = true;
+  String? reviewsError;
+
+  double reviewAverage = 0;
+  int reviewCount = 0;
+
   @override
   void initState() {
     super.initState();
     _loadDetails();
+    _loadFavoriteState();
+    _loadReviews();
   }
 
   Future<void> _loadDetails() async {
@@ -56,6 +71,105 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
         loading = false;
         error = e.toString();
       });
+    }
+  }
+
+  Future<void> _loadFavoriteState() async {
+    try {
+      final savedIds = await FavoritesApi.getSavedPropertyIds();
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        isSaved = savedIds.contains(widget.property.id);
+      });
+    } catch (_) {
+      // Property details should still work even if
+      // favorites fail to load.
+    }
+  }
+
+  Future<void> _loadReviews() async {
+    try {
+      final result = await ReviewsApi.getPropertyReviews(widget.property.id);
+
+      final rawReviews = result['reviews'] as List<dynamic>? ?? [];
+
+      final summary = result['summary'] as Map<String, dynamic>? ?? {};
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        reviews = rawReviews
+            .map((review) => review as Map<String, dynamic>)
+            .toList();
+
+        reviewAverage = (summary['averageRating'] as num?)?.toDouble() ?? 0;
+
+        reviewCount = (summary['reviewCount'] as num?)?.toInt() ?? 0;
+
+        loadingReviews = false;
+        reviewsError = null;
+      });
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        loadingReviews = false;
+        reviewsError = e.toString();
+      });
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (favoriteLoading) {
+      return;
+    }
+
+    setState(() {
+      favoriteLoading = true;
+    });
+
+    try {
+      if (isSaved) {
+        await FavoritesApi.removeStay(widget.property.id);
+      } else {
+        await FavoritesApi.saveStay(widget.property.id);
+      }
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        isSaved = !isSaved;
+        favoriteLoading = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isSaved ? 'Stay saved' : 'Removed from saved stays'),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        favoriteLoading = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
     }
   }
 
@@ -142,6 +256,13 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
                   const SizedBox(height: 20),
 
                   _buildAmenities(property),
+                  const SizedBox(height: 26),
+
+                  const Divider(),
+
+                  const SizedBox(height: 20),
+
+                  _buildReviewsSection(),
                 ],
               ),
             ),
@@ -180,8 +301,22 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
           child: CircleAvatar(
             backgroundColor: Colors.white,
             child: IconButton(
-              onPressed: () {},
-              icon: const Icon(Icons.favorite_border, color: Colors.black),
+              onPressed: favoriteLoading ? null : _toggleFavorite,
+              icon: favoriteLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: purple,
+                      ),
+                    )
+                  : Icon(
+                      isSaved
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: isSaved ? purple : Colors.black,
+                    ),
             ),
           ),
         ),
@@ -369,6 +504,511 @@ class _PropertyDetailScreenState extends State<PropertyDetailScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildReviewsSection() {
+    final mentions = _getGuestMentions();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Rating header
+        Row(
+          children: [
+            const Icon(Icons.star_rounded, color: Color(0xFF181820), size: 28),
+            const SizedBox(width: 6),
+            Text(
+              reviewCount == 0
+                  ? 'No reviews yet'
+                  : '${reviewAverage.toStringAsFixed(2)} · '
+                        '$reviewCount review${reviewCount == 1 ? '' : 's'}',
+              style: GoogleFonts.urbanist(
+                fontSize: 27,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF181820),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 18),
+
+        InkWell(
+          onTap: () {
+            // Can connect this to a review explanation sheet later.
+          },
+          child: Text(
+            'How reviews work',
+            style: GoogleFonts.inter(
+              fontSize: 14,
+              color: Colors.grey.shade700,
+              decoration: TextDecoration.underline,
+              decorationColor: Colors.grey.shade700,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 32),
+
+        Divider(color: Colors.grey.shade300),
+
+        const SizedBox(height: 26),
+
+        if (loadingReviews)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 30),
+              child: CircularProgressIndicator(color: purple),
+            ),
+          )
+        else if (reviewsError != null)
+          _buildReviewsError()
+        else if (reviews.isEmpty)
+          _buildNoReviews()
+        else ...[
+          if (mentions.isNotEmpty) ...[
+            Text(
+              'Guests mention',
+              style: GoogleFonts.urbanist(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF181820),
+              ),
+            ),
+
+            const SizedBox(height: 18),
+
+            SizedBox(
+              height: 72,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: mentions.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final mention = mentions[index];
+
+                  return _buildMentionChip(
+                    emoji: mention['emoji'] as String,
+                    label: mention['label'] as String,
+                    count: mention['count'] as int,
+                  );
+                },
+              ),
+            ),
+
+            const SizedBox(height: 30),
+          ],
+
+          SizedBox(
+            height: 265,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              clipBehavior: Clip.none,
+              itemCount: reviews.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, index) {
+                return SizedBox(
+                  width: MediaQuery.of(context).size.width * 0.76,
+                  child: _buildReviewCard(reviews[index]),
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          SizedBox(
+            width: double.infinity,
+            height: 54,
+            child: OutlinedButton(
+              onPressed: () {
+                _showAllReviews();
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF181820),
+                side: BorderSide(color: Colors.grey.shade300),
+                backgroundColor: const Color(0xFFF7F7F7),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: Text(
+                'Show all $reviewCount '
+                'review${reviewCount == 1 ? '' : 's'}',
+                style: GoogleFonts.inter(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildReviewCard(Map<String, dynamic> review) {
+    final user = review['user'] as Map<String, dynamic>? ?? {};
+
+    final firstName = user['firstName']?.toString() ?? '';
+
+    final lastName = user['lastName']?.toString() ?? '';
+
+    final fullName = '$firstName $lastName'.trim();
+
+    final rating = (review['rating'] as num?)?.toInt() ?? 0;
+
+    final comment = review['comment']?.toString().trim() ?? '';
+
+    final createdAt = review['createdAt']?.toString();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE8E8E8)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 25,
+                backgroundColor: const Color(0xFFF3F0FF),
+                child: Text(
+                  firstName.isNotEmpty ? firstName[0].toUpperCase() : '?',
+                  style: GoogleFonts.urbanist(
+                    color: purple,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+
+              const SizedBox(width: 13),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      fullName.isEmpty ? 'Jivami guest' : fullName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.urbanist(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF181820),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Jivami guest',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 18),
+
+          Row(
+            children: [
+              ...List.generate(
+                5,
+                (index) => Icon(
+                  index < rating
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
+                  color: const Color(0xFF181820),
+                  size: 16,
+                ),
+              ),
+
+              if (createdAt != null) ...[
+                const SizedBox(width: 7),
+                Text(
+                  '· ${_formatReviewDate(createdAt)}',
+                  style: GoogleFonts.inter(
+                    fontSize: 13,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+
+          const SizedBox(height: 14),
+
+          Expanded(
+            child: Text(
+              comment.isEmpty ? 'Guest left a rating for this stay.' : comment,
+              maxLines: 6,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.inter(
+                fontSize: 15,
+                height: 1.5,
+                color: const Color(0xFF262626),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMentionChip({
+    required String emoji,
+    required String label,
+    required int count,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFEAEAEA)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 22)),
+          const SizedBox(width: 10),
+          Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF181820),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: GoogleFonts.inter(fontSize: 14, color: Colors.grey.shade600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _getGuestMentions() {
+    final categories = <Map<String, dynamic>>[
+      {
+        'label': 'Cleanliness',
+        'emoji': '✨',
+        'keywords': ['clean', 'cleanliness', 'spotless', 'tidy'],
+      },
+      {
+        'label': 'Location',
+        'emoji': '📍',
+        'keywords': ['location', 'area', 'neighborhood', 'near', 'close'],
+      },
+      {
+        'label': 'Hospitality',
+        'emoji': '🎁',
+        'keywords': [
+          'host',
+          'helpful',
+          'friendly',
+          'hospitality',
+          'responsive',
+        ],
+      },
+      {
+        'label': 'Parking',
+        'emoji': '🚗',
+        'keywords': ['parking', 'park'],
+      },
+      {
+        'label': 'Comfort',
+        'emoji': '🛏️',
+        'keywords': ['comfortable', 'comfort', 'cozy', 'bed'],
+      },
+    ];
+
+    final results = <Map<String, dynamic>>[];
+
+    for (final category in categories) {
+      int count = 0;
+
+      final keywords = category['keywords'] as List<String>;
+
+      for (final review in reviews) {
+        final comment = review['comment']?.toString().toLowerCase() ?? '';
+
+        final mentioned = keywords.any((keyword) => comment.contains(keyword));
+
+        if (mentioned) {
+          count++;
+        }
+      }
+
+      if (count > 0) {
+        results.add({
+          'label': category['label'],
+          'emoji': category['emoji'],
+          'count': count,
+        });
+      }
+    }
+
+    results.sort((a, b) => (b['count'] as int).compareTo(a['count'] as int));
+
+    return results;
+  }
+
+  String _formatReviewDate(String value) {
+    final date = DateTime.tryParse(value);
+
+    if (date == null) {
+      return '';
+    }
+
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+
+    return '${months[date.month - 1]} ${date.year}';
+  }
+
+  void _showAllReviews() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) {
+        return FractionallySizedBox(
+          heightFactor: 0.9,
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${reviewAverage.toStringAsFixed(2)} · '
+                          '$reviewCount reviews',
+                          style: GoogleFonts.urbanist(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const Divider(height: 1),
+
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: reviews.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 16),
+                    itemBuilder: (context, index) {
+                      return SizedBox(
+                        height: 260,
+                        child: _buildReviewCard(reviews[index]),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildReviewsError() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9F9FB),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Text(
+            'Unable to load reviews.',
+            style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                loadingReviews = true;
+                reviewsError = null;
+              });
+
+              _loadReviews();
+            },
+            child: const Text('Try again'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoReviews() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9F9FB),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        'No reviews yet. Be the first guest to share your experience.',
+        style: GoogleFonts.inter(
+          fontSize: 14,
+          height: 1.5,
+          color: Colors.grey.shade700,
+        ),
+      ),
     );
   }
 

@@ -23,7 +23,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ivoanjimi'),
+        title: const Text('Jivami'),
         actions: [
           IconButton(
             onPressed: () => _logout(context),
@@ -33,7 +33,7 @@ class HomeScreen extends StatelessWidget {
       ),
       body: const Center(
         child: Text(
-          'Welcome to Ivoanjimi',
+          'Welcome to Jivami',
           style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
         ),
       ),

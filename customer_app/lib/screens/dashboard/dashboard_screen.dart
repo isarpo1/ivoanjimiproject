@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../core/api/api_client.dart';
+import '../profile/profile_screen.dart';
 import '../trips/trips_screen.dart';
 import '../explore/explore_screen.dart';
 import '../property/property_detail_screen.dart';
 import '../../core/api/property_api.dart';
 import '../../models/property.dart';
+import '../saved/saved_stays_screen.dart';
 import '../messages/messages_screen.dart';
+import '../../core/api/favorites_api.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -20,6 +22,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
 
   List<Property> properties = [];
+  Set<String> savedPropertyIds = {};
 
   bool loadingProperties = true;
 
@@ -29,6 +32,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _loadProperties();
+    _loadFavorites();
   }
 
   Future<void> _loadProperties() async {
@@ -73,14 +77,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Where are you going?',
-                style: GoogleFonts.urbanist(
-                  fontSize: 26,
-                  height: 1.1,
-                  fontWeight: FontWeight.w800,
-                  color: darkText,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Where are you going?',
+                      style: GoogleFonts.urbanist(
+                        fontSize: 26,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                        color: darkText,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Saved Stays',
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const SavedStaysScreen(),
+                        ),
+                      );
+
+                      // Synchronize the Home hearts after returning.
+                      _loadFavorites();
+                    },
+                    icon: const Icon(
+                      Icons.favorite_border_rounded,
+                      color: darkText,
+                    ),
+                  ),
+                ],
               ),
 
               const SizedBox(height: 14),
@@ -118,6 +145,58 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       bottomNavigationBar: _buildBottomNavigation(),
     );
+  }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final ids = await FavoritesApi.getSavedPropertyIds();
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        savedPropertyIds = ids;
+      });
+    } catch (_) {
+      // Home can still load even if favorites fail.
+    }
+  }
+
+  Future<void> _toggleFavorite(Property property) async {
+    final wasSaved = savedPropertyIds.contains(property.id);
+
+    setState(() {
+      if (wasSaved) {
+        savedPropertyIds.remove(property.id);
+      } else {
+        savedPropertyIds.add(property.id);
+      }
+    });
+
+    try {
+      if (wasSaved) {
+        await FavoritesApi.removeStay(property.id);
+      } else {
+        await FavoritesApi.saveStay(property.id);
+      }
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        if (wasSaved) {
+          savedPropertyIds.add(property.id);
+        } else {
+          savedPropertyIds.remove(property.id);
+        }
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
   }
 
   void _openSearchSheet() {
@@ -224,10 +303,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           const SizedBox(height: 24),
 
                           Text(
-                            'Where do you want to go?',
+                            'Where are you going?',
                             style: GoogleFonts.urbanist(
                               fontSize: 26,
+                              height: 1.1,
                               fontWeight: FontWeight.w800,
+                              color: darkText,
                             ),
                           ),
 
@@ -652,7 +733,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    'IVOANJIMI EXCLUSIVE',
+                    'JIVAMI EXCLUSIVE',
                     style: GoogleFonts.inter(
                       color: Colors.white,
                       fontSize: 10,
@@ -753,9 +834,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
             itemCount: properties.length,
             separatorBuilder: (_, _) => const SizedBox(width: 14),
             itemBuilder: (context, index) {
+              final property = properties[index];
+
               return SizedBox(
                 width: constraints.maxWidth,
-                child: _PropertyCard(property: properties[index]),
+                child: _PropertyCard(
+                  property: property,
+                  isSaved: savedPropertyIds.contains(property.id),
+                  onFavoriteTap: () {
+                    _toggleFavorite(property);
+                  },
+                ),
               );
             },
           ),
@@ -833,14 +922,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (index == 1) {
           Navigator.of(context)
               .push(MaterialPageRoute(builder: (_) => const ExploreScreen()));
-
           return;
         }
 
         if (index == 2) {
           Navigator.of(context)
               .push(MaterialPageRoute(builder: (_) => const TripsScreen()));
-
           return;
         }
 
@@ -850,13 +937,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
           return;
         }
 
+        if (index == 4) {
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const ProfileScreen()));
+          return;
+        }
+
         if (index == 0) {
           setState(() {
             _selectedIndex = 0;
           });
         }
       },
-
       destinations: const [
         NavigationDestination(
           icon: Icon(Icons.home_outlined),
@@ -894,8 +986,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
 class _PropertyCard extends StatelessWidget {
   final Property property;
+  final bool isSaved;
+  final VoidCallback onFavoriteTap;
 
-  const _PropertyCard({required this.property});
+  const _PropertyCard({
+    required this.property,
+    required this.isSaved,
+    required this.onFavoriteTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -942,16 +1040,12 @@ class _PropertyCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     Image.network(
-  imageUrl,
-  fit: BoxFit.cover,
-  errorBuilder: (
-    context,
-    error,
-    stackTrace,
-  ) {
-    return _imageFallback();
-  },
-),
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        return _imageFallback();
+                      },
+                    ),
 
                     Positioned(
                       right: 12,
